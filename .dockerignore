@@ -1,0 +1,19 @@
+# Dependencies (installed inside the image)
+node_modules
+
+# Git files and local tooling
+.git
+.gitignore
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+npm-debug.log*
+*.log
+
+# Docker files are not needed in the build context
+Dockerfile
+.dockerignore
