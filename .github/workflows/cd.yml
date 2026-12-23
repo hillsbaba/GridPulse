@@ -1,0 +1,117 @@
+name: GridPulse CD
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gridpulse-deployment
+  cancel-in-progress: false
+
+env:
+  ACR_NAME: gridpulseacr12345
+  RESOURCE_GROUP: rg-gridpulse-dev
+  AKS_NAME: gridpulse-aks
+  NAMESPACE: gridpulse
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: docker build -t gridpulse:cd .
+
+      - name: Test Docker image
+        run: |
+          docker run -d --name gridpulse-cd \
+            -p 127.0.0.1:3000:3000 gridpulse:cd
+
+          curl --fail --silent --show-error \
+            --retry 15 \
+            --retry-all-errors \
+            --retry-delay 2 \
+            --max-time 5 \
+            --retry-max-time 60 \
+            http://127.0.0.1:3000/ \
+            --output /dev/null
+
+      - name: Authenticate to Azure
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push Docker image to ACR
+        run: |
+          az acr login --name "$ACR_NAME"
+
+          REGISTRY=$(az acr show \
+            --name "$ACR_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query loginServer -o tsv)
+
+          IMAGE="$REGISTRY/gridpulse:$GITHUB_SHA"
+
+          docker tag gridpulse:cd "$IMAGE"
+          docker push "$IMAGE"
+
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Install Kubernetes tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/aks-tools"
+
+          az aks install-cli \
+            --install-location "$RUNNER_TEMP/aks-tools/kubectl" \
+            --kubelogin-install-location "$RUNNER_TEMP/aks-tools/kubelogin"
+
+          echo "$RUNNER_TEMP/aks-tools" >> "$GITHUB_PATH"
+
+      - name: Connect to AKS
+        run: |
+          az aks get-credentials \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$AKS_NAME" \
+            --overwrite-existing
+
+          kubelogin convert-kubeconfig -l azurecli
+
+      - name: Deploy GridPulse
+        run: |
+          kubectl set image --local \
+            -f kubernetes/deployment.yaml \
+            "*=$IMAGE" -o yaml | \
+            kubectl apply -n "$NAMESPACE" -f -
+
+          kubectl apply \
+            -n "$NAMESPACE" \
+            -f kubernetes/services.yaml
+
+      - name: Verify deployment
+        run: |
+          kubectl rollout status \
+            deployment/gridpulse-deployment \
+            -n "$NAMESPACE" \
+            --timeout=300s
+
+          kubectl get pods -n "$NAMESPACE"
+          kubectl get services -n "$NAMESPACE"
+
+      - name: Clean up test container
+        if: always()
+        run: docker rm -f gridpulse-cd || true

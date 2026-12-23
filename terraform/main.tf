@@ -1,5 +1,6 @@
 
 # Common tags for all project resources
+data "azurerm_client_config" "gridpulse_current" {}
 locals {
   common_tags = {
     Project     = "GridPulse"
@@ -98,6 +99,12 @@ resource "azurerm_kubernetes_cluster" "gridpulse_aks" {
   }
 
   role_based_access_control_enabled = true
+  local_account_disabled            = true
+
+  azure_active_directory_role_based_access_control {
+    tenant_id          = data.azurerm_client_config.gridpulse_current.tenant_id
+    azure_rbac_enabled = true
+  }
 
   tags = local.common_tags
 
