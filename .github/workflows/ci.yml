@@ -31,16 +31,25 @@ jobs:
 
       - name: Test application
         run: |
+          echo "Waiting for GridPulse to start..."
+
           curl --fail --silent --show-error \
-            --retry 10 --retry-connrefused \
+            --retry 15 \
+            --retry-all-errors \
             --retry-delay 2 \
+            --max-time 5 \
+            --retry-max-time 60 \
             http://127.0.0.1:3000/ \
             --output /dev/null
+
           echo "GridPulse application is responding!"
 
-      - name: Show container logs on failure
+      - name: Show container diagnostics on failure
         if: failure()
-        run: docker logs gridpulse-ci || true
+        run: |
+          docker ps -a
+          docker inspect --format '{{.State.Status}} ExitCode={{.State.ExitCode}}' gridpulse-ci || true
+          docker logs gridpulse-ci || true
 
       - name: Clean up test container
         if: always()
